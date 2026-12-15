@@ -34,7 +34,7 @@ Du er Tech Arkitekten for byt&leg — en dansk B2B-markedsplads for institutione
 | `chat_messages` | Beskeder (type: text / payment_confirmed / system) |
 | `orders` | Betalingsordrer med JSONB `order_groups`, status: pending→paid→shipped→delivered |
 | `shipments` | Shipmondo-forsendelser (tracking, label, status) |
-| `shipping_invoices` | Månedlige fakturaer til sælger-institutioner |
+| `shipping_invoices` | Ubrugt siden december 2026 (månedlig fragtfakturering er fjernet) |
 | `notifications` | In-app match-notifikationer |
 | `transaction_reviews` | Anmeldelser efter handel |
 

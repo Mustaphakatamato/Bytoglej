@@ -42,12 +42,7 @@ pending → paid → shipped → delivered
 
 ### Fakturering til sælger-institutioner (eksisterende B2B-billing)
 
-**Shipping-fakturering** (eksisterende):
-- `shipping_invoices`-tabel: periode, total, status (draft→sent→paid→overdue)
-- `shipping_invoice_lines`: pr. forsendelse med beløb og tracking
-- Cron: `POST /api/cron/generate-shipping-invoices` — genererer månedlige fakturaer
-- Format: `BL-SHIP-2026-001` (løbenummer)
-- Delivery: email (HTML) via Resend
+**Shipping-fakturering:** fjernet (december 2026). Fragten betales af køber i Stripe-betalingen, og labels bookes kun på betalte ordrer. Tabellerne `shipping_invoices`/`shipping_invoice_lines` findes stadig, men bruges ikke.
 
 ### EAN-fakturering (endnu ikke implementeret)
 
@@ -103,7 +98,7 @@ function isValidEAN(ean) {
 byt&leg's betalingsmodel er i dag:
 - Køber betaler via Stripe (kort/MobilePay)
 - byt&leg opkræver servicefee
-- Sælger faktureres for forsendelse (shipping_invoices)
+- Køber betaler fragten i samme betaling
 - **Sælger-udbetaling er IKKE implementeret** — dette er en kritisk mangel inden fuld go-live
 - Bankkontonumre gemmes i DB men bruges ikke til automatisk udbetaling endnu
 
