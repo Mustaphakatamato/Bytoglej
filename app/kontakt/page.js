@@ -11,7 +11,7 @@ const faqs = [
   },
   {
     q: 'Hvad koster det at bruge platformen?',
-    a: 'byt&leg er gratis at bruge. Vi tager ingen kommission eller gebyrer for handler. Målet er at fremme bæredygtig genbrug i institutionssektoren.',
+    a: 'Det er gratis at oprette konto og lægge opslag op, og der er intet abonnement og ingen kommission til sælger. Ved køb betaler køber en køberbeskyttelse på 5 % af varebeløbet + 5 kr. Ved bytte betaler hver part 10 kr. i byttebeskyttelse. Forsendelse betales separat.',
   },
   {
     q: 'Hvordan verificeres min institution?',
