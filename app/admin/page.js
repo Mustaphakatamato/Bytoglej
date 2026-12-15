@@ -496,11 +496,15 @@ function ApprovalsTab({ isMobile, onCountChange }) {
   async function handleAction(institutionId, action, note = '') {
     setActing(institutionId + action);
     const { data: { session } } = await db.auth.getSession();
-    await fetch('/api/admin-approve-institution', {
+    const res = await fetch('/api/admin-approve-institution', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${session.access_token}` },
       body: JSON.stringify({ institutionId, action, note }),
     });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      window.alert(err.error || 'Handlingen fejlede');
+    }
     setActing(null);
     setRejectTarget(null);
     setRejectNote('');
@@ -530,6 +534,9 @@ function ApprovalsTab({ isMobile, onCountChange }) {
                 {inst.cvr && <span>CVR {inst.cvr}</span>}
                 {inst.pnr && <span>P-nr {inst.pnr}</span>}
                 {inst.institution_type && <span>🏫 {inst.institution_type}</span>}
+                <span style={{ fontWeight: 700, color: ['Privat', 'Selvejende'].includes(inst.ownership_type) ? INK2 : '#B91C1C' }}>
+                  🏛️ {inst.ownership_type || 'Driftsform ikke angivet'}
+                </span>
                 {inst.city && <span>📍 {inst.city}</span>}
                 {inst.contact_name && <span>👤 {inst.contact_name}</span>}
                 {inst.phone && <span>📞 {inst.phone}</span>}

@@ -1,16 +1,55 @@
 import { NextResponse } from 'next/server';
 import { requireAuth, UNAUTHORIZED } from '@/lib/api-auth';
+import { createServerClient } from '@/lib/supabase-server';
+import { userBelongsToInstitution } from '@/lib/institution-server';
+import { escapeHtml } from '@/lib/escape-html';
+import { enforceRateLimits } from '@/lib/rate-limit';
 
+// Sender invitationsmailen for en invitation, der allerede er oprettet.
+// Modtager, institutionsnavn og afsender hentes fra databasen ud fra tokenet
+// — aldrig fra klienten — og kalderen skal høre til den inviterende
+// institution. Ellers kunne endpointet sende mails med selvvalgt indhold
+// til vilkårlige adresser fra noreply@bytogleg.dk.
 export async function POST(req) {
-  if (!await requireAuth(req)) return UNAUTHORIZED();
+  const user = await requireAuth(req);
+  if (!user) return UNAUTHORIZED();
+
+  const limited = await enforceRateLimits([
+    { key: `invite:user:${user.id}`, windowSeconds: 3600, max: 20 },
+  ]);
+  if (limited) return limited;
+
   try {
-    const { token, email, institution_name, invited_by } = await req.json();
-    if (!token || !email || !institution_name) {
+    const { token } = await req.json();
+    if (!token || typeof token !== 'string') {
       return NextResponse.json({ error: 'Manglende felter' }, { status: 400 });
     }
 
+    const supa = createServerClient();
+    const { data: inv } = await supa
+      .from('institution_invitations')
+      .select('token, email, institution_id, accepted_at, expires_at')
+      .eq('token', token)
+      .maybeSingle();
+    if (!inv || inv.accepted_at || (inv.expires_at && new Date(inv.expires_at) < new Date())) {
+      return NextResponse.json({ error: 'Invitationen findes ikke eller er udløbet' }, { status: 404 });
+    }
+    if (!(await userBelongsToInstitution(supa, user, inv.institution_id))) {
+      return NextResponse.json({ error: 'Du har ikke adgang til denne institution' }, { status: 403 });
+    }
+
+    const { data: inst } = await supa
+      .from('institutions').select('name').eq('id', inv.institution_id).maybeSingle();
+    if (!inst?.name) {
+      return NextResponse.json({ error: 'Institutionen findes ikke' }, { status: 404 });
+    }
+
+    const email = inv.email;
+    const institution_name = inst.name;
+    const invited_by = inst.name;
+
     const base = process.env.NEXT_PUBLIC_BASE_URL || 'https://bytogleg.dk';
-    const inviteUrl = `${base}/invitasjon/${token}`;
+    const inviteUrl = `${base}/invitasjon/${encodeURIComponent(inv.token)}`;
 
     const res = await fetch('https://api.resend.com/emails', {
       method: 'POST',
@@ -28,16 +67,20 @@ export async function POST(req) {
 
     if (!res.ok) {
       const body = await res.text();
-      return NextResponse.json({ error: 'E-mail kunne ikke sendes', detail: body }, { status: 502 });
+      console.error('[invite] Resend fejl:', res.status, body);
+      return NextResponse.json({ error: 'E-mail kunne ikke sendes' }, { status: 502 });
     }
 
     return NextResponse.json({ success: true });
   } catch (e) {
-    return NextResponse.json({ error: e.message }, { status: 500 });
+    console.error('[invite] fejl:', e?.message);
+    return NextResponse.json({ error: 'Invitationen kunne ikke sendes' }, { status: 500 });
   }
 }
 
 function emailHtml(institutionName, invitedBy, inviteUrl) {
+  institutionName = escapeHtml(institutionName);
+  invitedBy = invitedBy ? escapeHtml(invitedBy) : invitedBy;
   const from = invitedBy
     ? `<strong style="color:#16221C">${invitedBy}</strong> har inviteret dig til at blive medarbejder hos`
     : 'Du er inviteret til at blive medarbejder hos';

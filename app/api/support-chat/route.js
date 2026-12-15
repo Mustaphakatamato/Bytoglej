@@ -5,6 +5,8 @@ import { SUPPORT_FACTS } from '@/lib/support-knowledge';
 import { helpArticleIndexForAI } from '@/lib/help-content';
 import { brandedEmail } from '@/lib/email-template';
 import { escapeHtml } from '@/lib/escape-html';
+import { requireAuth } from '@/lib/api-auth';
+import { enforceRateLimits, clientIp } from '@/lib/rate-limit';
 
 export const maxDuration = 30;
 
@@ -139,6 +141,18 @@ export async function POST(req) {
   let body;
   try { body = await req.json(); } catch { return NextResponse.json({ error: 'Ugyldig forespørgsel' }, { status: 400 }); }
 
+  // Chatten er åben for gæster, så den beskyttes med grænser pr. IP.
+  const ip = clientIp(req);
+  const limited = await enforceRateLimits([
+    { key: `support:ip:${ip}`, windowSeconds: 600, max: 30 },
+  ]);
+  if (limited) return limited;
+
+  // Er brugeren logget ind, bruges identiteten fra sessionen — aldrig et
+  // user_id eller en e-mail sendt fra klienten.
+  const authUser = await requireAuth(req).catch(() => null);
+  const userEmail = authUser?.email || clean(body.userEmail);
+
   const message = clean(body.message, 4000);
   const mode = ['human', 'handoff', 'close'].includes(body.mode) ? body.mode : 'bot';
   const imageUrls = Array.isArray(body.imageUrls) ? body.imageUrls.filter(u => typeof u === 'string').slice(0, 6) : [];
@@ -148,9 +162,9 @@ export async function POST(req) {
   // ── Ensure a conversation exists ──────────────────────────────────────────────
   if (!conversationId) {
     const { data: conv, error } = await adminDb.from('support_conversations').insert({
-      user_id: body.userId || null,
+      user_id: authUser?.id || null,
       user_name: clean(body.userName),
-      user_email: clean(body.userEmail),
+      user_email: userEmail,
       institution_name: clean(body.institutionName),
       status: mode === 'bot' ? 'bot' : 'waiting_human',
       last_message: message || (hasImage ? '📷 Billede' : ''),
@@ -165,7 +179,7 @@ export async function POST(req) {
   // Update contact details if provided (e.g. guest fills in name/email at handoff)
   const contact = {};
   if (clean(body.userName))        contact.user_name = clean(body.userName);
-  if (clean(body.userEmail))       contact.user_email = clean(body.userEmail);
+  if (userEmail)                   contact.user_email = userEmail;
   if (clean(body.institutionName)) contact.institution_name = clean(body.institutionName);
 
   const { data: convRow } = await adminDb
@@ -193,7 +207,15 @@ export async function POST(req) {
       ...contact,
     }).eq('id', conversationId);
     await saveMessage(conversationId, 'system', HANDOFF_INTRO, 'system');
-    await sendHandoffEmail({ ...convRow, ...contact });
+    // Kvitteringsmail kun ved første overdragelse af samtalen og højst
+    // nogle få pr. IP i timen, så endpointet ikke kan bruges til at sende
+    // mails til vilkårlige adresser.
+    if (convRow?.status !== 'waiting_human') {
+      const mailLimited = await enforceRateLimits([
+        { key: `support-mail:ip:${ip}`, windowSeconds: 3600, max: 3 },
+      ]);
+      if (!mailLimited) await sendHandoffEmail({ ...convRow, ...contact });
+    }
     return NextResponse.json({ conversationId, humanMode: true });
   }
 
@@ -236,6 +258,11 @@ export async function POST(req) {
   }
 
   // ── Bot mode ──────────────────────────────────────────────────────────────────
+  // AI-svar koster penge pr. kald → strammere grænse end selve chatten.
+  const botLimited = await enforceRateLimits([
+    { key: `support-bot:ip:${ip}`, windowSeconds: 600, max: 20 },
+  ]);
+  if (botLimited) return botLimited;
   await adminDb.from('support_conversations').update({ last_user_at: nowIso }).eq('id', conversationId);
   const { reply, escalate, reason } = await runBot(message, body.history);
   await saveMessage(conversationId, 'bot', reply);

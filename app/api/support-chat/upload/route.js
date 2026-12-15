@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
+import { enforceRateLimits, clientIp } from '@/lib/rate-limit';
 
 export const maxDuration = 30;
 
@@ -15,6 +16,11 @@ const OK_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'image/heic', 'image/
 // Uploads a support-chat image via service role (so anonymous visitors can attach
 // images too). Returns the public URL. Re-uses the existing 'chat-images' bucket.
 export async function POST(req) {
+  const limited = await enforceRateLimits([
+    { key: `support-upload:ip:${clientIp(req)}`, windowSeconds: 3600, max: 10 },
+  ]);
+  if (limited) return limited;
+
   let form;
   try { form = await req.formData(); } catch { return NextResponse.json({ error: 'Ugyldig upload' }, { status: 400 }); }
 
@@ -29,7 +35,7 @@ export async function POST(req) {
 
   const buf = Buffer.from(await file.arrayBuffer());
   const { data, error } = await adminDb.storage.from('chat-images')
-    .upload(path, buf, { contentType: file.type || 'image/jpeg', upsert: true });
+    .upload(path, buf, { contentType: file.type || 'image/jpeg', upsert: false });
   if (error) {
     console.error('[support-upload] fejl:', error.message);
     return NextResponse.json({ error: 'Upload fejlede' }, { status: 500 });

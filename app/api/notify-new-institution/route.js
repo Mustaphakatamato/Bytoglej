@@ -1,8 +1,14 @@
 import { NextResponse } from 'next/server';
 import { escapeHtml } from '@/lib/escape-html';
 import { brandedEmail } from '@/lib/email-template';
+import { enforceRateLimits, clientIp } from '@/lib/rate-limit';
 
 export async function POST(req) {
+  const limited = await enforceRateLimits([
+    { key: `notify-new-inst:ip:${clientIp(req)}`, windowSeconds: 3600, max: 5 },
+  ]);
+  if (limited) return limited;
+
   try {
     // Kaldes under signup (før login) — derfor ingen auth, men alt input
     // escapes og begrænses, da det kun videresendes til admin-mailen.

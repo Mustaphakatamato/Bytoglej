@@ -71,7 +71,7 @@ export default function MedarbejderePage() {
     const res = await authedFetch('/api/invite', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token: inv.token, email, institution_name: institution.name, invited_by: institution.name }),
+      body: JSON.stringify({ token: inv.token }),
     });
     setSaving(false);
     if (!res.ok) {

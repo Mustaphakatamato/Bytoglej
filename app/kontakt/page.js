@@ -7,11 +7,11 @@ import { useWindowWidth } from '@/lib/hooks';
 const faqs = [
   {
     q: 'Hvem kan tilmelde sig byt&leg?',
-    a: 'Alle CVR-registrerede institutioner i Danmark kan tilmelde sig. Det inkluderer vuggestuer, børnehaver, SFO\'er, folkeskoler, fritidsklubber og andre godkendte institutioner.',
+    a: 'I første omgang kan private og selvejende institutioner i Danmark med CVR-nummer tilmelde sig. Kommunale institutioner kan ikke oprette sig endnu. Skriv til kontakt@bytogleg.dk, så giver vi besked, når vi åbner for jer.',
   },
   {
     q: 'Hvad koster det at bruge platformen?',
-    a: 'byt&leg er gratis at bruge. Vi tager ingen kommission eller gebyrer for handler. Målet er at fremme bæredygtig genbrug i institutionssektoren.',
+    a: 'Det er gratis at oprette konto og lægge opslag op, og der er intet abonnement og ingen kommission til sælger. Ved køb betaler køber en køberbeskyttelse på 5 % af varebeløbet + 5 kr. Ved bytte betaler hver part 10 kr. i byttebeskyttelse. Forsendelse betales separat.',
   },
   {
     q: 'Hvordan verificeres min institution?',

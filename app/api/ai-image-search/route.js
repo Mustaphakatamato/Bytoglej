@@ -2,6 +2,9 @@ import { NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase-server';
 import { embedText } from '@/lib/embed';
 import { visionAnalyze, visionConfigured } from '@/lib/vision';
+import { enforceRateLimits, clientIp } from '@/lib/rate-limit';
+
+const MAX_BYTES = 8 * 1024 * 1024; // 8 MB
 
 export const maxDuration = 30;
 
@@ -13,10 +16,18 @@ export async function POST(req) {
     return NextResponse.json({ error: 'AI-søgning er ikke konfigureret' }, { status: 500 });
   }
 
+  // Åben for gæster, men hvert kald koster et vision-kald → grænse pr. IP.
+  const limited = await enforceRateLimits([
+    { key: `ai-image-search:ip:${clientIp(req)}`, windowSeconds: 600, max: 10 },
+  ]);
+  if (limited) return limited;
+
   try {
     const formData = await req.formData();
     const file = formData.get('image');
-    if (!file) return NextResponse.json({ error: 'Intet billede' }, { status: 400 });
+    if (!file || typeof file === 'string') return NextResponse.json({ error: 'Intet billede' }, { status: 400 });
+    if (file.size > MAX_BYTES) return NextResponse.json({ error: 'Billedet er for stort (maks 8 MB)' }, { status: 400 });
+    if (file.type && !file.type.startsWith('image/')) return NextResponse.json({ error: 'Filen er ikke et billede' }, { status: 400 });
 
     const bytes = await file.arrayBuffer();
     const base64 = Buffer.from(bytes).toString('base64');
