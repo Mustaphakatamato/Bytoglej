@@ -2,6 +2,8 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { escapeHtml } from '@/lib/escape-html';
 import { brandedEmail } from '@/lib/email-template';
+import { requireAuth } from '@/lib/api-auth';
+import { enforceRateLimits, clientIp } from '@/lib/rate-limit';
 
 export const maxDuration = 30;
 
@@ -22,13 +24,24 @@ export async function POST(req) {
   const conversationId = body.conversationId;
   if (!conversationId) return NextResponse.json({ error: 'conversationId mangler' }, { status: 400 });
 
+  // Udskriften kan sendes til en adresse gæsten selv angiver, så antallet af
+  // mails begrænses pr. IP og pr. samtale.
+  const limited = await enforceRateLimits([
+    { key: `transcript:ip:${clientIp(req)}`, windowSeconds: 3600, max: 3 },
+    { key: `transcript:conv:${String(conversationId).slice(0, 64)}`, windowSeconds: 86400, max: 2 },
+  ]);
+  if (limited) return limited;
+
   const { data: conv } = await adminDb
     .from('support_conversations')
     .select('user_email, user_name, institution_name, created_at')
     .eq('id', conversationId).maybeSingle();
   if (!conv) return NextResponse.json({ error: 'Samtale findes ikke' }, { status: 404 });
 
-  const provided = typeof body.email === 'string' ? body.email.trim().slice(0, 200) : '';
+  // Logget ind → altid brugerens egen e-mail fra sessionen.
+  const authUser = await requireAuth(req).catch(() => null);
+  const provided = authUser?.email
+    || (typeof body.email === 'string' ? body.email.trim().slice(0, 200) : '');
   const to = conv.user_email || provided;
   if (!to || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(to)) {
     return NextResponse.json({ error: 'needs_email' }, { status: 400 });

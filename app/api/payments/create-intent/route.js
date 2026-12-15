@@ -7,6 +7,7 @@ import { getShippingPrice } from '@/lib/shipping-rates';
 import { getPriceQuote } from '@/lib/shipmondo/client';
 import { calcServiceFee } from '@/lib/pricing';
 import { finalizePurchase } from '@/app/api/webhooks/stripe/route';
+import { resolveCallerInstitution, resolveInstitutionByName } from '@/lib/institution-server';
 
 // Bundle discount: find highest applicable tier by item count
 function calcBundleDiscount(itemTotal, itemCount, seller) {
@@ -38,17 +39,31 @@ export async function POST(req) {
 
   const supa = createServerClient();
 
-  // Fetch buyer institution and verify the caller actually belongs to it
+  // Køberinstitution er påkrævet. Sender klienten ikke et id, slås kalderens
+  // egen institution op — ellers kunne godkendelses- og reservationstjek
+  // omgås ved blot at udelade feltet.
+  const BUYER_COLS = 'id, name, address, zipcode, city, email, phone, leader_email, is_approved';
+  let buyerInstitutionId = body.buyerInstitutionId || null;
+  if (!buyerInstitutionId) {
+    buyerInstitutionId = (await resolveCallerInstitution(supa, user))?.id || null;
+  }
+  if (!buyerInstitutionId) {
+    return NextResponse.json({ error: 'Du skal være tilknyttet en institution for at købe.' }, { status: 403 });
+  }
+
   let buyer = null;
-  if (body.buyerInstitutionId) {
+  {
     const { data } = await supa
       .from('institutions')
-      .select('id, name, address, zipcode, city, email, phone, leader_email, is_approved')
-      .eq('id', body.buyerInstitutionId)
+      .select(BUYER_COLS)
+      .eq('id', buyerInstitutionId)
       .maybeSingle();
     buyer = data;
+    if (!buyer) {
+      return NextResponse.json({ error: 'Institutionen findes ikke' }, { status: 403 });
+    }
 
-    if (buyer) {
+    {
       const userEmail = (user.email || '').toLowerCase();
       const directMatch = [buyer.email, buyer.leader_email]
         .filter(Boolean)
@@ -100,6 +115,7 @@ export async function POST(req) {
   let metaOfferId = '';
   let metaConvId = body.conversationId || '';
   let metaDelivery = '';
+  let bidUsed = false;
 
   for (const g of groups) {
     if (!Array.isArray(g.items) || !g.items.length) {
@@ -132,7 +148,7 @@ export async function POST(req) {
       if (offerId) {
         const { data: offer } = await supa
           .from('offers')
-          .select('id, amount, status, listing_id, conversation_id, buyer_institution_id')
+          .select('id, amount, status, listing_id, conversation_id, buyer_id, buyer_institution_id')
           .eq('id', offerId)
           .maybeSingle();
         if (!offer || offer.status !== 'accepted') {
@@ -141,21 +157,58 @@ export async function POST(req) {
         if (offer.listing_id !== l.id) {
           return NextResponse.json({ error: 'Tilbuddet hører ikke til denne vare' }, { status: 400 });
         }
+        // Kun den køber, tilbuddet blev givet til, må betale det.
+        const isOfferBuyer = offer.buyer_institution_id
+          ? offer.buyer_institution_id === buyer.id
+          : offer.buyer_id === user.id;
+        if (!isOfferBuyer) {
+          return NextResponse.json({ error: 'Tilbuddet tilhører en anden køber' }, { status: 403 });
+        }
         // Hård reservation (beslutning 1.5): varen skal stadig være reserveret til køber.
         if (l.reserved_until && new Date(l.reserved_until).getTime() < Date.now()) {
           return NextResponse.json({ error: 'Reservationen er udløbet — tilbuddet er ikke længere gyldigt' }, { status: 409 });
         }
-        if (l.reserved_for_institution_id && buyer?.id && l.reserved_for_institution_id !== buyer.id) {
+        if (l.reserved_for_institution_id && l.reserved_for_institution_id !== buyer.id) {
           return NextResponse.json({ error: 'Varen er reserveret til en anden køber' }, { status: 409 });
         }
         itemPrice = offer.amount || 0;
         metaOfferId = metaOfferId || offer.id;
         metaConvId = metaConvId || offer.conversation_id || '';
       } else if (fromBid && body.conversationId) {
+        // Et bud gælder kun for den vare og de to parter, samtalen handler om:
+        // samtalen skal handle om netop dette opslag, køberen skal være den
+        // der startede den, og modparten skal være opslagets ejer. Ellers kan
+        // et accepteret bud fra en vilkårlig samtale bruges som pris.
+        if (bidUsed) {
+          return NextResponse.json({ error: 'Et bud kan kun gælde én vare' }, { status: 400 });
+        }
+        bidUsed = true;
+        const { data: conv } = await supa
+          .from('conversations')
+          .select('id, listing_id, initiator_id, initiator_institution_id, owner_id, owner_institution_id')
+          .eq('id', body.conversationId)
+          .maybeSingle();
+        if (!conv || conv.listing_id !== l.id) {
+          return NextResponse.json({ error: 'Buddet hører ikke til denne vare' }, { status: 400 });
+        }
+        const callerIsInitiator = conv.initiator_id === user.id
+          || (conv.initiator_institution_id && conv.initiator_institution_id === buyer.id);
+        if (!callerIsInitiator) {
+          return NextResponse.json({ error: 'Buddet tilhører en anden køber' }, { status: 403 });
+        }
+        const sellerInst = await resolveInstitutionByName(supa, l.institution_name);
+        const ownerIsSeller = (l.user_id && conv.owner_id === l.user_id)
+          || (sellerInst?.id && conv.owner_institution_id === sellerInst.id);
+        if (!ownerIsSeller) {
+          return NextResponse.json({ error: 'Buddet er ikke accepteret af sælgeren' }, { status: 403 });
+        }
+
         const { data: bidMsg } = await supa
           .from('chat_messages')
           .select('id, bid_amount, bid_status')
           .eq('conversation_id', body.conversationId)
+          .eq('message_type', 'bid')
+          .not('bid_amount', 'is', null)
           .eq('bid_status', 'accepted')
           .order('created_at', { ascending: false })
           .limit(1)
@@ -170,6 +223,7 @@ export async function POST(req) {
             .from('chat_messages')
             .select('created_at')
             .eq('id', body.checkoutMessageId)
+            .eq('conversation_id', body.conversationId)
             .maybeSingle();
           if (coMsg) {
             const deadline = new Date(coMsg.created_at).getTime() + 24 * 60 * 60 * 1000;
