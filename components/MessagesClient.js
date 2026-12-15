@@ -275,7 +275,6 @@ export default function MessagesClient() {
   const [fullsizeImage,   setFullsizeImage]   = useState(null);
   const [uploadError,     setUploadError]     = useState(null);
   const [bundleAcceptedAt,setBundleAcceptedAt]= useState({});
-  const [checkoutDeliveries, setCheckoutDeliveries] = useState({});
   const [goingToPayment,   setGoingToPayment]   = useState(null);
   const [swapPaying,       setSwapPaying]       = useState(false);
   const [swapDelivery,     setSwapDelivery]     = useState('shipping');
@@ -286,8 +285,6 @@ export default function MessagesClient() {
   const [shipmentInfo, setShipmentInfo] = useState(null);
   const [confirmingOrder, setConfirmingOrder] = useState(false);
   const [shipmentLoading, setShipmentLoading] = useState(false);
-  const [invoiceConfirmed, setInvoiceConfirmed] = useState(false);
-  const [generatingLabel, setGeneratingLabel] = useState(false);
   const [convMenuOpen, setConvMenuOpen] = useState(false);
   const [reportTarget, setReportTarget] = useState(null);
   const [reportReason, setReportReason] = useState('');
@@ -818,94 +815,6 @@ export default function MessagesClient() {
     setConvs(cs => cs.map(c => c.id === active.id ? { ...c, ...upd } : c));
     setMessages(ms => [...ms.map(m => m.id === msg.id ? { ...m, bid_status: 'accepted' } : m), ...(newMsg ? [newMsg] : [])]);
     setTimeout(() => bottomRef.current?.scrollIntoView({ behavior:'smooth' }), 60);
-  }
-
-  async function handleBuyerCheckout(checkoutMsg, deliveryMethod) {
-    const effUid = realUserId || userId;
-    const checkoutData = (() => { try { return JSON.parse(checkoutMsg.content); } catch { return {}; } })();
-    const isShipping = deliveryMethod === 'shipping';
-
-    await db.from('chat_messages').update({ bid_status: 'checkout_done', bid_note: deliveryMethod }).eq('id', checkoutMsg.id);
-
-    const deliveryLabel = deliveryMethod === 'pickup' ? 'afhentning' : deliveryMethod === 'shipping' ? 'pakke via transportør' : 'aftalt levering';
-    const senderName = active.initiator_name;
-    const confirmContent = `🎉 Handel gennemført! Levering: ${deliveryLabel}`;
-    const { data: confirmMsg } = await db.from('chat_messages').insert({
-      conversation_id: active.id,
-      sender_id: effUid,
-      sender_name: senderName,
-      content: confirmContent,
-    }).select().single();
-
-    if (checkoutData.listing_id) {
-      await db.from('listings').update({
-        is_sold: true, is_active: false,
-        sold_at: new Date().toISOString(),
-        sold_to: active.initiator_name,
-        sold_to_institution_id: active.initiator_institution_id || null,
-      }).eq('id', checkoutData.listing_id);
-    }
-
-    const now = new Date().toISOString();
-    const upd = {
-      last_message: confirmContent, last_message_at: now,
-      deal_completed: true, deal_completed_at: now,
-      deal_type: checkoutData.deal_type || 'byd',
-    };
-    await db.from('conversations').update(upd).eq('id', active.id);
-    await db.rpc('bump_conv_unread', { p_conv_id: active.id, p_field: 'owner_unread' });
-    setActive(a => ({ ...a, ...upd }));
-    setConvs(cs => cs.map(c => c.id === active.id ? { ...c, ...upd } : c));
-    setMessages(ms => [
-      ...ms.map(x => x.id === checkoutMsg.id ? { ...x, bid_status: 'checkout_done', bid_note: deliveryMethod } : x),
-      ...(confirmMsg ? [confirmMsg] : []),
-    ]);
-    setCheckoutDeliveries(prev => { const n={...prev}; delete n[checkoutMsg.id]; return n; });
-    setTimeout(() => bottomRef.current?.scrollIntoView({ behavior:'smooth' }), 60);
-
-    const convWithFallback = active.initiator_institution_id ? active : { ...active, initiator_institution_id: ctxInstId || null };
-    persistCO2Saving(convWithFallback, active.listing_category || null);
-
-    if (isShipping) {
-      try {
-        const res = await fetch('/api/book-shipment', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            conversation_id: active.id,
-            listing_id: checkoutData.listing_id,
-            delivery_method: 'shipping',
-            buyer_name: active.initiator_name,
-            seller_name: active.owner_name,
-          }),
-        });
-        const result = await res.json();
-        if (result.ok) {
-          const info = {
-            tracking_number: result.tracking_number,
-            tracking_url: result.tracking_url,
-            label_pdf_url: result.label_pdf_url,
-            status: 'booked',
-          };
-          setShipmentInfo(info);
-          const trackingContent = JSON.stringify({
-            type: 'shipment',
-            tracking_number: result.tracking_number,
-            tracking_url: result.tracking_url,
-            label_pdf_url: result.label_pdf_url,
-          });
-          const { data: trackMsg } = await db.from('chat_messages').insert({
-            conversation_id: active.id,
-            sender_id: effUid,
-            sender_name: senderName,
-            content: trackingContent,
-            message_type: 'shipment',
-          }).select().single();
-          if (trackMsg) setMessages(ms => [...ms, trackMsg]);
-          setTimeout(() => bottomRef.current?.scrollIntoView({ behavior:'smooth' }), 60);
-        }
-      } catch {}
-    }
   }
 
   async function handleAcceptSwap(msg) {
@@ -1605,58 +1514,6 @@ export default function MessagesClient() {
                                       }} disabled={confirmingOrder} style={{ width:'100%', marginTop:12, padding:'11px', borderRadius:99, background:confirmingOrder?PAPER3:PRIMARY, color:confirmingOrder?INK3:'#fff', border:'none', fontFamily:FONT, fontWeight:700, fontSize:14, cursor:confirmingOrder?'default':'pointer' }}>
                                         {confirmingOrder ? <span style={{ display:'flex', alignItems:'center', justifyContent:'center', gap:8 }}><Spinner />Bekræfter…</span> : '✅ Bekræft ordre'}
                                       </button>
-                                    )}
-
-                                    {/* Step 2: Seller generates label — only after order confirmed */}
-                                    {isOwnerInConv && !mine && active?.is_handled && active?.handled_action === 'order_confirmed' && !active?.deal_completed && buyData?.delivery_method === 'shipping' && (
-                                      <div style={{ marginTop:12, paddingTop:12, borderTop:`1px solid rgba(22,34,28,0.1)` }}>
-                                        <div style={{ fontFamily:FONT, fontSize:12, fontWeight:700, color:INK, marginBottom:10 }}>Klar til at sende pakken?</div>
-                                        <label style={{ display:'flex', alignItems:'flex-start', gap:10, cursor:'pointer', marginBottom:12 }}>
-                                          <input type="checkbox" checked={invoiceConfirmed} onChange={e => setInvoiceConfirmed(e.target.checked)}
-                                            style={{ marginTop:2, width:16, height:16, accentColor:PRIMARY, cursor:'pointer', flexShrink:0 }} />
-                                          <span style={{ fontFamily:FONT, fontSize:13, color:INK2, lineHeight:1.5 }}>
-                                            Jeg bekræfter at faktura er sendt eller vil blive sendt til <strong>{active.initiator_name}</strong>
-                                          </span>
-                                        </label>
-                                        <button onClick={async () => {
-                                          if (!invoiceConfirmed || generatingLabel) return;
-                                          setGeneratingLabel(true);
-                                          const effUid = realUserId || userId;
-                                          const senderName = effectiveSenderName();
-                                          try {
-                                            const res = await fetch('/api/book-shipment', {
-                                              method: 'POST',
-                                              headers: { 'Content-Type': 'application/json' },
-                                              body: JSON.stringify({
-                                                conversation_id: active.id,
-                                                listing_id: buyData?.items?.[0]?.listingId || active.listing_id,
-                                                delivery_method: 'shipping',
-                                                buyer_name: active.initiator_name,
-                                                seller_name: senderName,
-                                              }),
-                                            });
-                                            const result = await res.json();
-                                            if (result.ok) {
-                                              setShipmentInfo({ tracking_number: result.tracking_number, tracking_url: result.tracking_url, label_pdf_url: result.label_pdf_url, status: 'booked' });
-                                              const trackingContent = JSON.stringify({ type: 'shipment', tracking_number: result.tracking_number, tracking_url: result.tracking_url, label_pdf_url: result.label_pdf_url });
-                                              const { data: trackMsg } = await db.from('chat_messages').insert({ conversation_id: active.id, sender_id: effUid, sender_name: senderName, content: trackingContent, message_type: 'shipment' }).select().single();
-                                              const now = new Date().toISOString();
-                                              const convUpd = { last_message: '📦 Label genereret. Marker som afsendt i Mine opgaver', last_message_at: now, owner_unread: 0, shipment_id: result.shipment_id, delivery_method: 'shipping' };
-                                              await db.from('conversations').update(convUpd).eq('id', active.id);
-                                              const convWithFallback = active.initiator_institution_id ? active : { ...active, initiator_institution_id: ctxInstId || null };
-                                              persistCO2Saving(convWithFallback, buyData?.items?.[0]?.category || null);
-                                              if (trackMsg) setMessages(ms => [...ms, trackMsg]);
-                                              setActive(a => ({ ...a, ...convUpd }));
-                                              setConvs(cs => cs.map(c => c.id === active.id ? { ...c, ...convUpd } : c));
-                                              setTimeout(() => bottomRef.current?.scrollIntoView({ behavior:'smooth' }), 60);
-                                            }
-                                          } catch {}
-                                          setGeneratingLabel(false);
-                                        }} disabled={!invoiceConfirmed || generatingLabel}
-                                          style={{ width:'100%', padding:'11px', borderRadius:99, background:invoiceConfirmed&&!generatingLabel?PRIMARY:PAPER3, color:invoiceConfirmed&&!generatingLabel?'#fff':INK3, border:'none', fontFamily:FONT, fontWeight:700, fontSize:14, cursor:invoiceConfirmed&&!generatingLabel?'pointer':'default' }}>
-                                          {generatingLabel ? <span style={{ display:'flex', alignItems:'center', justifyContent:'center', gap:8 }}><Spinner />Genererer label…</span> : '📦 Generer forsendelseslabel'}
-                                        </button>
-                                      </div>
                                     )}
 
                                     {/* Step 2 (pickup): close deal after order confirmed */}

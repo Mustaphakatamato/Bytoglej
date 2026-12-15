@@ -157,13 +157,10 @@ const IS_MOCK = (!API_USER || !API_KEY) || process.env.SHIPMONDO_MOCK === 'true'
 ```
 Mock returnerer: `MOCK-{timestamp}-{random}` som shipment ID, ingen rigtig label.
 
-### Shipping billing (B2B fakturering)
+### Hvem betaler fragten
 
-- Tabel: `shipping_invoices` + `shipping_invoice_lines`
-- Cron: `POST /api/cron/generate-shipping-invoices` — månedlig kørsel
-- Fakturaformat: `BL-SHIP-YYYY-NNN`
-- Betaling: Institutionens `shipping_current_balance_dkk` debiteres ved forsendelse
-- Kreditgrænse: `shipping_credit_limit_dkk` (per institution)
+- Køber betaler fragten i Stripe-betalingen. Labelen bookes først, når ordren er betalt (Stripe-webhook, `seller-orders/book-label`, `swaps/book-label`).
+- Den gamle model med booking fra chatten uden betaling (`/api/book-shipment`), fragtsaldo, kreditgrænse og månedlige fragtfakturaer (`generate-shipping-invoices`) er fjernet (december 2026). Tabellerne `shipping_invoices`/`shipping_invoice_lines` og kolonnerne `shipping_*` på `institutions` findes stadig i databasen, men bruges ikke.
 
 ### Returlogik (endnu ikke implementeret)
 
