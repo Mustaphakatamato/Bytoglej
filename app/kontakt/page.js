@@ -7,7 +7,7 @@ import { useWindowWidth } from '@/lib/hooks';
 const faqs = [
   {
     q: 'Hvem kan tilmelde sig byt&leg?',
-    a: 'Alle CVR-registrerede institutioner i Danmark kan tilmelde sig. Det inkluderer vuggestuer, børnehaver, SFO\'er, folkeskoler, fritidsklubber og andre godkendte institutioner.',
+    a: 'I første omgang kan private og selvejende institutioner i Danmark med CVR-nummer tilmelde sig. Kommunale institutioner kan ikke oprette sig endnu. Skriv til kontakt@bytogleg.dk, så giver vi besked, når vi åbner for jer.',
   },
   {
     q: 'Hvad koster det at bruge platformen?',
