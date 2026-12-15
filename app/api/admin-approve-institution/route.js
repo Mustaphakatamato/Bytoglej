@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import { createClient } from '@supabase/supabase-js';
 import { requireAuth, UNAUTHORIZED } from '@/lib/api-auth';
 import { checkIsAdmin } from '@/lib/admin';
+import { isAllowedOwnership } from '@/lib/constants';
 
 const supabase = createClient(
   process.env.NEXT_PUBLIC_SUPABASE_URL,
@@ -22,10 +23,16 @@ export async function POST(req) {
     }
 
     // Fetch institution to get email + name
-    const { data: inst } = await supabase.from('institutions').select('name,email,contact_name').eq('id', institutionId).maybeSingle();
+    const { data: inst } = await supabase.from('institutions').select('name,email,contact_name,ownership_type').eq('id', institutionId).maybeSingle();
     if (!inst) return NextResponse.json({ error: 'Institution ikke fundet' }, { status: 404 });
 
     if (action === 'approve') {
+      // Kun private og selvejende institutioner kan godkendes i første omgang.
+      if (!isAllowedOwnership(inst.ownership_type)) {
+        return NextResponse.json({
+          error: `Kan ikke godkendes: driftsform er "${inst.ownership_type || 'ikke angivet'}". byt&leg er i første omgang kun for private og selvejende institutioner.`,
+        }, { status: 400 });
+      }
       await supabase.from('institutions').update({ is_approved: true, approved_at: new Date().toISOString() }).eq('id', institutionId);
 
       // Aktivér institutionens kladde-opslag automatisk, så det de forberedte mens de

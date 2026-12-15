@@ -1,7 +1,7 @@
 'use client';
 import { useState, useEffect, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import { PRIMARY, GREEN_TINT, GREEN_SOFT, GREEN_DEEP, PAPER, PAPER2, PAPER3, INK, INK2, INK3, FONT } from '@/lib/constants';
+import { PRIMARY, GREEN_TINT, GREEN_SOFT, GREEN_DEEP, PAPER, PAPER2, PAPER3, INK, INK2, INK3, FONT, ALLOWED_OWNERSHIP_TYPES, isAllowedOwnership } from '@/lib/constants';
 import { Btn, Spinner } from '@/components/ui';
 import { db } from '@/lib/supabase';
 import { useApp } from '@/providers/AppProvider';
@@ -322,7 +322,6 @@ export default function SignupPage() {
       setForm(f => ({
         ...f,
         address: cd.address, zipcode: cd.zipcode, city: cd.city, inst_phone: cd.phone, website: cd.website,
-        ...(cvr.length === 10 ? { ownership: 'Offentlig' } : {})
       }));
     } catch { setCvrStatus('err'); }
   }
@@ -330,6 +329,7 @@ export default function SignupPage() {
   function validateStep2() {
     if (!form.inst_type) return 'Vælg institutionstype';
     if (!form.ownership) return 'Vælg driftsform';
+    if (!isAllowedOwnership(form.ownership)) return 'byt&leg er i første omgang kun for private og selvejende institutioner.';
     if (!form.address.trim()) return 'Udfyld adresse';
     if (!form.city.trim()) return 'Udfyld by';
     return null;
@@ -574,7 +574,7 @@ export default function SignupPage() {
                 </div>
 
                 <div style={{ fontSize: 12, color: INK3, marginTop: 7, fontFamily: FONT }}>
-                  Skriv institutionens navn, CVR-nummer (8 cifre) eller P-nummer (10 cifre) for kommunale institutioner.
+                  Skriv institutionens navn, CVR-nummer (8 cifre) eller P-nummer (10 cifre).
                 </div>
               </div>
 
@@ -603,7 +603,12 @@ export default function SignupPage() {
                 <SChoiceGroup value={form.inst_type} onChange={v => set('inst_type', v)} primary={PRIMARY} options={['Vuggestue', 'Børnehave', 'Integreret institution', 'SFO / KSFO', 'Andet']} />
               </SField>
               <SField label="Driftsform">
-                <SChoiceGroup value={form.ownership} onChange={v => set('ownership', v)} primary={PRIMARY} options={['Offentlig', 'Privat', 'Selvejende']} />
+                <SChoiceGroup value={form.ownership} onChange={v => set('ownership', v)} primary={PRIMARY} options={ALLOWED_OWNERSHIP_TYPES} />
+                <div style={{ fontSize: 12, color: INK3, marginTop: 7, fontFamily: FONT, lineHeight: 1.5 }}>
+                  byt&amp;leg er i første omgang for private og selvejende institutioner.
+                  Er I en kommunal institution, så skriv til{' '}
+                  <a href="mailto:kontakt@bytogleg.dk" style={{ color: PRIMARY, fontWeight: 700 }}>kontakt@bytogleg.dk</a>, så giver vi besked, når vi åbner for jer.
+                </div>
               </SField>
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 120px', gap: 12 }}>
                 <SField label="Adresse"><SInput value={form.address} onChange={e => set('address', e.target.value)} placeholder="Vejnavn og husnummer" /></SField>

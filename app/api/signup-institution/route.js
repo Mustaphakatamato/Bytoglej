@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import { createServerClient } from '@/lib/supabase-server';
+import { isAllowedOwnership } from '@/lib/constants';
 
 // Opretter institutions-rækken server-side (service-role) under signup.
 // Nødvendigt fordi email-bekræftelse betyder at brugeren IKKE har en session lige
@@ -14,6 +15,9 @@ export async function POST(req) {
   const userId = body.userId;
   if (!email || !userId) return NextResponse.json({ error: 'Mangler bruger' }, { status: 400 });
   if (!body.name) return NextResponse.json({ error: 'Mangler institutionsnavn' }, { status: 400 });
+  if (!isAllowedOwnership(body.ownership_type)) {
+    return NextResponse.json({ error: 'byt&leg er i første omgang kun for private og selvejende institutioner.' }, { status: 400 });
+  }
 
   const supa = createServerClient();
 
@@ -49,7 +53,7 @@ export async function POST(req) {
   });
   if (error) {
     console.error('[signup-institution] insert fejl:', error.message);
-    return NextResponse.json({ error: error.message }, { status: 500 });
+    return NextResponse.json({ error: 'Institutionen kunne ikke oprettes' }, { status: 500 });
   }
   return NextResponse.json({ ok: true });
 }
